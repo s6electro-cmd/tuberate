@@ -15,48 +15,116 @@ def parse_duration_seconds(duration_str: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
-def build_oshi_comment(
+def parse_iso_datetime(dt_str: str) -> datetime.datetime | None:
+    if not dt_str:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def build_oshi_badges_and_comment(
     sub_count: int,
-    view_count: int,
+    avg_channel_views: float,
+    channel_age_days: int,
+    channel_video_count: int,
     view_to_sub_ratio: float,
     like_rate: float,
+    comment_count: int,
     comment_rate: float,
-) -> str:
+) -> tuple[list[str], str]:
+    badges = []
     points = []
 
-    if sub_count > 0 and view_to_sub_ratio >= 10.0:
-        points.append(f"登録者{sub_count:,}人に対して再生数{view_to_sub_ratio:.1f}倍の伸びしろ")
+    # ① ロケットスタート判定（開設浅・少本数で好調）
+    if 0 < channel_age_days <= 30 and (sub_count >= 300 or avg_channel_views >= 3000):
+        badges.append("🚀 開設1ヶ月以内の超新星")
+        points.append(
+            f"開設わずか{channel_age_days}日（動画{channel_video_count}本）で登録者{sub_count:,}人・平均{int(avg_channel_views):,}回再生のロケットスタート"
+        )
+    elif 0 < channel_age_days <= 90 and channel_video_count <= 10 and (sub_count >= 500 or avg_channel_views >= 5000):
+        badges.append("⚡ 少本数ブレイク")
+        points.append(
+            f"開設{channel_age_days}日・わずか{channel_video_count}本の投稿で平均{int(avg_channel_views):,}回再生を記録"
+        )
+
+    # ② 登録者少ないのに平均再生数・単体再生数が異常に高い
+    if 0 < sub_count <= 500 and avg_channel_views >= 10000:
+        badges.append("💎 登録者500人以下×平均1万再生超")
+        points.append(
+            f"登録者{sub_count:,}人ながらチャンネル平均再生数が{int(avg_channel_views):,}回と抜群の集客力"
+        )
+    elif sub_count > 0 and view_to_sub_ratio >= 10.0:
+        badges.append(f"📈 登録者比 {view_to_sub_ratio:.1f}倍バズ")
+        points.append(
+            f"登録者{sub_count:,}人に対して再生数が{view_to_sub_ratio:.1f}倍に跳ねている注目株"
+        )
     elif sub_count > 0 and view_to_sub_ratio >= 3.0:
         points.append(f"登録者数の{view_to_sub_ratio:.1f}倍規模で再生を獲得")
 
-    if like_rate >= 5.0:
-        points.append(f"高評価率{like_rate:.2f}%と視聴者満足度が非常に高い")
-    elif like_rate >= 3.5:
-        points.append(f"高評価率{like_rate:.2f}%で安定した高評価")
+    # ③ 高評価が異常に多い
+    if like_rate >= 7.0:
+        badges.append(f"👑 驚異の高評価率 {like_rate:.1f}%")
+        points.append(f"高評価率{like_rate:.2f}%と視聴者満足度が異常に高い良質チャンネル")
+    elif like_rate >= 4.5:
+        badges.append(f"👍 高評価率 {like_rate:.1f}%")
+        points.append(f"高評価率{like_rate:.2f}%で視聴者からの支持が厚い")
 
-    if comment_rate >= 0.5:
-        points.append(f"コメント率{comment_rate:.2f}%で熱量の高い交流が発生")
-    elif comment_rate >= 0.2:
-        points.append("コメント反応がありファンがつき始めている")
+    # ④ コメントが多い・熱量が高い
+    if comment_rate >= 0.8 or comment_count >= 50:
+        badges.append("💬 熱狂コメント多数")
+        points.append(
+            f"コメント{comment_count:,}件（コメント率{comment_rate:.2f}%）とファンとの熱量が非常に高い"
+        )
+    elif comment_rate >= 0.3:
+        points.append(f"コメント率{comment_rate:.2f}%で濃いファンがつき始めている")
 
     if not points:
-        points.append("小規模ながら一定の再生数と反応を確保している注目候補")
+        points.append("小規模ながら安定した再生数と視聴者反応を獲得している推し候補")
 
-    return "💡 " + "／".join(points) + "。"
+    return badges, "💡 " + "／".join(points) + "。"
 
 
 def calc_oshi_score(
+    preset_mode: str,
+    sub_count: int,
+    avg_channel_views: float,
+    channel_age_days: int,
+    channel_video_count: int,
     view_to_sub_ratio: float,
     like_rate: float,
     comment_rate: float,
     view_count: int,
 ) -> float:
-    # 登録者比の再生倍率・高評価率・コメント率・再生規模をバランス良くスコア化
-    ratio_part = min(view_to_sub_ratio, 100.0) * 1.4
+    ratio_part = min(view_to_sub_ratio, 100.0) * 1.2
+    avg_view_part = math.log10(max(avg_channel_views, 1)) * 6.0
     like_part = min(like_rate, 20.0) * 3.0
-    comment_part = min(comment_rate * 10.0, 30.0)
-    view_part = math.log10(max(view_count, 1)) * 4.0
-    return round(ratio_part + like_part + comment_part + view_part, 2)
+    comment_part = min(comment_rate * 12.0, 35.0)
+    view_part = math.log10(max(view_count, 1)) * 3.0
+
+    # 新星ボーナス（開設日が浅い／投稿本数が少ないほど加点）
+    freshness_bonus = 0.0
+    if 0 < channel_age_days <= 30:
+        freshness_bonus += 25.0
+    elif 0 < channel_age_days <= 90:
+        freshness_bonus += 15.0
+    elif 0 < channel_age_days <= 180:
+        freshness_bonus += 7.0
+
+    if 0 < channel_video_count <= 5:
+        freshness_bonus += 15.0
+    elif 0 < channel_video_count <= 15:
+        freshness_bonus += 8.0
+
+    if preset_mode == "rocket":
+        score = freshness_bonus * 1.8 + ratio_part + avg_view_part + like_part * 0.8 + comment_part * 0.8
+    elif preset_mode == "fan":
+        score = like_part * 1.6 + comment_part * 1.8 + ratio_part * 0.8 + avg_view_part
+    else:
+        score = ratio_part + avg_view_part + like_part + comment_part + freshness_bonus + view_part
+
+    return round(score, 2)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -70,7 +138,11 @@ def fetch_youtube_ranking(
     exclude_shorts: bool,
     max_results: int,
     max_subscribers: int | None = None,
-    cache_version: str = "v3",
+    min_avg_channel_views: int = 0,
+    max_channel_age_days: int | None = None,
+    preset_mode: str = "balanced",
+    search_order: str = "viewCount",
+    cache_version: str = "v4",
 ) -> list[dict]:
     youtube = build("youtube", "v3", developerKey=api_key)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -83,14 +155,15 @@ def fetch_youtube_ranking(
 
     search_params = {
         "part": "id",
-        "q": keyword,
         "type": "video",
-        "order": "viewCount",
+        "order": search_order,
         "maxResults": max_results,
         "publishedAfter": published_after,
         "regionCode": "JP",
         "relevanceLanguage": "ja",
     }
+    if keyword.strip():
+        search_params["q"] = keyword.strip()
     if published_before:
         search_params["publishedBefore"] = published_before
     if category_id != "0":
@@ -185,14 +258,29 @@ def fetch_youtube_ranking(
             ch_id = ch.get("id", "")
             ch_snippet = ch.get("snippet", {})
             ch_stats = ch.get("statistics", {})
+
             sub_hidden = bool(ch_stats.get("hiddenSubscriberCount", False))
             sub_count = int(ch_stats.get("subscriberCount", 0)) if not sub_hidden else -1
+            ch_total_views = int(ch_stats.get("viewCount", 0))
+            ch_video_count = int(ch_stats.get("videoCount", 0))
+            avg_ch_views = (ch_total_views / ch_video_count) if ch_video_count > 0 else 0.0
+
+            ch_published_raw = ch_snippet.get("publishedAt", "")
+            ch_published_dt = parse_iso_datetime(ch_published_raw)
+            ch_age_days = max((now - ch_published_dt).days, 1) if ch_published_dt else -1
+            ch_created_date = ch_published_raw[:10] if ch_published_raw else ""
+
             ch_desc = (ch_snippet.get("description", "") or "").strip()
+
             channel_info_map[ch_id] = {
                 "subscriber_count": sub_count,
                 "subscriber_hidden": sub_hidden or (sub_count < 0),
                 "channel_description": ch_desc,
-                "channel_video_count": int(ch_stats.get("videoCount", 0)),
+                "channel_video_count": ch_video_count,
+                "channel_total_views": ch_total_views,
+                "avg_channel_views": round(avg_ch_views, 1),
+                "channel_age_days": ch_age_days,
+                "channel_created_date": ch_created_date,
             }
 
     slash = chr(47)
@@ -200,12 +288,75 @@ def fetch_youtube_ranking(
     ch_base_url = f"https:{chr(47)*2}www.youtube.com{chr(47)}channel{chr(47)}"
 
     results = []
-    st.caption(
-        f"検証: 検索ID={len(video_ids)}件 / 詳細={len(videos_response.get('items', []))}件 / "
-        f"動画フィルタ通過={len(raw_candidates)}件 / チャンネル情報={len(channel_info_map)}件"
-    )
     for cand in raw_candidates:
         ch_info = channel_info_map.get(cand["channel_id"], {})
         sub_count = ch_info.get("subscriber_count", -1)
         sub_hidden = ch_info.get("subscriber_hidden", True)
-        
+        avg_ch_views = ch_info.get("avg_channel_views", 0.0)
+        ch_age_days = ch_info.get("channel_age_days", -1)
+        ch_video_count = ch_info.get("channel_video_count", 0)
+
+        # 登録者数上限フィルター
+        if max_subscribers is not None:
+            if sub_hidden or sub_count < 0 or sub_count > max_subscribers:
+                continue
+
+        # チャンネル平均再生回数フィルター
+        if min_avg_channel_views > 0 and avg_ch_views < min_avg_channel_views:
+            continue
+
+        # チャンネル開設経過日数フィルター
+        if max_channel_age_days is not None:
+            if ch_age_days < 0 or ch_age_days > max_channel_age_days:
+                continue
+
+        if sub_count > 0:
+            view_to_sub_ratio = round(cand["view_count"] / sub_count, 2)
+        else:
+            view_to_sub_ratio = 0.0
+
+        oshi_score = calc_oshi_score(
+            preset_mode=preset_mode,
+            sub_count=max(sub_count, 0),
+            avg_channel_views=avg_ch_views,
+            channel_age_days=ch_age_days,
+            channel_video_count=ch_video_count,
+            view_to_sub_ratio=view_to_sub_ratio,
+            like_rate=cand["like_rate"],
+            comment_rate=cand["comment_rate"],
+            view_count=cand["view_count"],
+        )
+
+        badges, oshi_comment = build_oshi_badges_and_comment(
+            sub_count=max(sub_count, 0),
+            avg_channel_views=avg_ch_views,
+            channel_age_days=ch_age_days,
+            channel_video_count=ch_video_count,
+            view_to_sub_ratio=view_to_sub_ratio,
+            like_rate=cand["like_rate"],
+            comment_count=cand["comment_count"],
+            comment_rate=cand["comment_rate"],
+        )
+
+        vid = cand["video_id"]
+        ch_id = cand["channel_id"]
+
+        results.append({
+            **cand,
+            "subscriber_count": sub_count,
+            "subscriber_hidden": sub_hidden,
+            "avg_channel_views": avg_ch_views,
+            "channel_age_days": ch_age_days,
+            "channel_created_date": ch_info.get("channel_created_date", ""),
+            "channel_video_count": ch_video_count,
+            "view_to_sub_ratio": view_to_sub_ratio,
+            "oshi_score": oshi_score,
+            "oshi_badges": badges,
+            "oshi_comment": oshi_comment,
+            "channel_description": ch_info.get("channel_description", ""),
+            "url": base_url + vid,
+            "channel_url": (ch_base_url + ch_id) if ch_id else "",
+        })
+
+    results.sort(key=lambda x: x["oshi_score"], reverse=True)
+    return results
